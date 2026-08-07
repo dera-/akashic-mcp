@@ -1,5 +1,19 @@
 # akashic-mcp
 
+## MCP endpoints
+
+- `GET|POST|DELETE http://localhost:8080/mcp`: Streamable HTTP (Codex and other current MCP clients)
+- `GET http://localhost:8080/mcp/sse` and `POST http://localhost:8080/mcp/messages`: legacy HTTP+SSE clients
+- `GET http://localhost:8080/proxy/tools` and `POST http://localhost:8080/proxy/call`: existing proxy API
+
+For Codex, keep the server URL pointed at the Streamable HTTP endpoint:
+
+```toml
+[mcp_servers.akashic-mcp-server]
+enabled = true
+url = "http://localhost:8080/mcp"
+```
+
 ## 概要説明
 Akashic Engine 向けの MCP サーバーです。ドキュメント検索、プロジェクト初期化、ファイル生成、アセット運用、ローカル実行チェック、仕様検証などをツールとして提供します。
 
@@ -9,12 +23,16 @@ Akashic Engine 向けの MCP サーバーです。ドキュメント検索、プ
 npm install
 npm start
 ```
-2) MCP クライアントから SSE で接続します。
+2) CodexなどのStreamable HTTPクライアントは `/mcp` へ接続します。
+```
+GET|POST|DELETE http://localhost:8080/mcp
+```
+3) 旧HTTP+SSEクライアントは互換エンドポイントへ接続します。
 ```
 GET  http://localhost:8080/mcp/sse
 POST http://localhost:8080/mcp/messages
 ```
-3) 代理エンドポイントからツール一覧/実行も可能です。
+4) 代理エンドポイントからツール一覧/実行も可能です。
 ```
 GET  http://localhost:8080/proxy/tools
 POST http://localhost:8080/proxy/call

@@ -1,8 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
@@ -1892,16 +1895,23 @@ ${apiSummaryIndexForPrompt}
 }
 
 const sseTransports = new Map();
-let mcpServerPromise = null;
+const streamableTransports = new Map();
+let sseMcpServerPromise = null;
 
-function getSessionId(req, url) {
+function getHeaderSessionId(req) {
 	const header = req.headers["mcp-session-id"];
 	if (typeof header === "string" && header.trim()) {
 		return header.trim();
 	}
-	if (Array.isArray(header) && header.length > 0) {
-		return header[0];
+	if (Array.isArray(header) && header.length > 0 && header[0].trim()) {
+		return header[0].trim();
 	}
+	return null;
+}
+
+function getSessionId(req, url) {
+	const headerSessionId = getHeaderSessionId(req);
+	if (headerSessionId) return headerSessionId;
 	let querySession = null;
 	if (url && url.searchParams) {
 		querySession = url.searchParams.get("sessionId") || url.searchParams.get("session_id");
@@ -1962,6 +1972,14 @@ function sendJson(res, statusCode, payload) {
 	res.end(JSON.stringify(payload));
 }
 
+function sendMcpError(res, statusCode, code, message) {
+	return sendJson(res, statusCode, {
+		jsonrpc: "2.0",
+		error: { code, message },
+		id: null,
+	});
+}
+
 async function main() {
 	warmupPlaywrightChromiumInBackground();
 
@@ -1981,12 +1999,59 @@ async function main() {
 			const url = new URL(req.url || "", `http://localhost:${port}`);
 			const pathname = url.pathname;
 
-			const isSseRequest = req.method === "GET" && (pathname === ssePath || pathname === basePath);
-			if (isSseRequest) {
-				if (!mcpServerPromise) {
-					mcpServerPromise = createMcpServer();
+			if (pathname === basePath) {
+				if (!["GET", "POST", "DELETE"].includes(req.method || "")) {
+					res.setHeader("Allow", "GET, POST, DELETE");
+					return sendMcpError(res, 405, -32000, "Method Not Allowed");
 				}
-				const mcpServer = await mcpServerPromise;
+
+				let parsedBody;
+				if (req.method === "POST") {
+					parsedBody = await readJsonBody(req);
+					if (parsedBody === undefined) {
+						return sendMcpError(res, 400, -32700, "Invalid JSON body.");
+					}
+				}
+
+				const sessionId = getHeaderSessionId(req);
+				let transport = sessionId ? streamableTransports.get(sessionId) : null;
+
+				if (sessionId && !transport) {
+					return sendMcpError(res, 404, -32001, "Unknown MCP session ID.");
+				}
+
+				if (!transport && req.method === "POST" && !sessionId && isInitializeRequest(parsedBody)) {
+					transport = new StreamableHTTPServerTransport({
+						sessionIdGenerator: () => randomUUID(),
+						onsessioninitialized: initializedSessionId => {
+							streamableTransports.set(initializedSessionId, transport);
+						},
+					});
+					transport.onclose = () => {
+						const initializedSessionId = transport.sessionId;
+						if (initializedSessionId) {
+							streamableTransports.delete(initializedSessionId);
+						}
+					};
+
+					const mcpServer = await createMcpServer();
+					await mcpServer.connect(transport);
+				}
+
+				if (!transport) {
+					return sendMcpError(res, 400, -32000, "Missing or invalid MCP session ID.");
+				}
+
+				await transport.handleRequest(req, res, parsedBody);
+				return;
+			}
+
+			const isSseRequest = req.method === "GET" && pathname === ssePath;
+			if (isSseRequest) {
+				if (!sseMcpServerPromise) {
+					sseMcpServerPromise = createMcpServer();
+				}
+				const mcpServer = await sseMcpServerPromise;
 				const transport = new SSEServerTransport(messagePath, res);
 				const sessionId = transport.sessionId;
 				if (sessionId) {
@@ -2078,7 +2143,7 @@ async function main() {
 	});
 
 	httpServer.listen(port, () => {
-		console.error(`Akashic MCP Server listening on http://localhost:${port}${basePath}`);
+		console.error(`Akashic MCP Streamable HTTP endpoint: http://localhost:${port}${basePath}`);
 		console.error(`SSE endpoint: ${ssePath}`);
 		console.error(`Message endpoint: ${messagePath}`);
 		console.error(`Proxy tools endpoint: ${toolsPath}`);
