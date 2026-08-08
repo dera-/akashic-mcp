@@ -6,12 +6,13 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test"
   },
   "keywords": [],
   "author": "dera-",
   "license": "MIT",
   "dependencies": {
+    "@akashic/bmpfont-generator": "^5.0.0",
     "@modelcontextprotocol/sdk": "^1.22.0",
     "adm-zip": "^0.5.16",
     "axios": "^1.13.2",

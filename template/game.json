@@ -2,6 +2,7 @@
   "width": 1280,
   "height": 720,
   "fps": 30,
+  "renderer": ["webgl", "canvas"],
   "main": "./script/main.js",
   "assets": {
     "main": {
