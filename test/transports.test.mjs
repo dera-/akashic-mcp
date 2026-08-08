@@ -161,6 +161,8 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(implementationText, /renderer.*\["webgl", "canvas"\]/s);
 			assert.match(implementationText, /中スペック程度のスマホ/);
 			assert.match(implementationText, /akashic_serve/);
+			assert.match(implementationText, /g\.game\.vars\.gameState\.score を初期値 0/);
+			assert.match(implementationText, /スコアが更新されるたびに g\.game\.vars\.gameState\.score/);
 
 			const templateGameJson = JSON.parse(
 				await fs.readFile(path.join(projectRoot, "template", "game.json"), "utf-8"),

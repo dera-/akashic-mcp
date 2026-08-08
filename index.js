@@ -1879,6 +1879,8 @@ ${apiSummaryIndexForPrompt}
      * 対象のデータやテキスト利用時は、getText() もしくは getTextById() を利用する。詳細は以下を参照すること
      * [読み込んだアセットを取得する | Akashic Engine](https://akashic-games.github.io/reverse-reference/v3/asset/get-asset.html )
    * ランキングゲームの場合は、[ランキングゲーム | Akashic Engine](https://akashic-games.github.io/shin-ichiba/ranking/）の要件に従う。
+     * ゲーム開始時に g.game.vars.gameState を初期化し、g.game.vars.gameState.score を初期値 0 で定義する。
+     * スコアが更新されるたびに g.game.vars.gameState.score も同じ値へ更新し、画面表示用などの別変数だけを更新して不一致を起こさない。
    * 変更した JavaScript ファイルに関しては check_js_syntax で構文エラーがないか確認すること。エラーが見つかった場合は修正すること。
    * API や要件の確認が必要なら適宜 search_akashic_docs を使う。
    * 下記のrenderer必須設定と許可された更新を除き、明示的に必要と言われない限り game.json を変更しない。
