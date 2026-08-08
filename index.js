@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { registerExtendedTools } from "./src/extended-tools.mjs";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import fs from 'fs';
@@ -153,6 +154,36 @@ const allDocsData = [
 	...docsData.map((item) => normalizeDocItem(item, "official-docs")),
 	...apiData.map((item) => normalizeDocItem(item, "akashic-engine-repo")),
 ].filter(Boolean);
+
+const REQUIRED_RENDERERS = Object.freeze(["webgl", "canvas"]);
+
+function hasRequiredRendererConfig(gameJson) {
+	return Array.isArray(gameJson?.renderer)
+		&& gameJson.renderer.length === REQUIRED_RENDERERS.length
+		&& REQUIRED_RENDERERS.every((renderer, index) => gameJson.renderer[index] === renderer);
+}
+
+function addRequiredRendererConfig(gameJson) {
+	if (!gameJson || typeof gameJson !== "object" || Array.isArray(gameJson)) {
+		throw new Error("game.json must contain a JSON object.");
+	}
+	gameJson.renderer = [...REQUIRED_RENDERERS];
+	return gameJson;
+}
+
+function serializeGameJsonWithRequiredRenderer(code) {
+	const gameJson = JSON.parse(code);
+	addRequiredRendererConfig(gameJson);
+	return `${JSON.stringify(gameJson, null, 2)}\n`;
+}
+
+function ensureGameJsonRenderer(gameJsonPath) {
+	const gameJson = JSON.parse(fs.readFileSync(gameJsonPath, "utf-8"));
+	if (hasRequiredRendererConfig(gameJson)) return false;
+	addRequiredRendererConfig(gameJson);
+	fs.writeFileSync(gameJsonPath, `${JSON.stringify(gameJson, null, 2)}\n`);
+	return true;
+}
 
 function buildApiSummaryIndex(data, maxItems = 60) {
 	const seen = new Set();
@@ -373,13 +404,15 @@ async function createMcpServer() {
 						isError: true,
 					};
 				}
+				const isGameJson = relativePath.toLowerCase() === "game.json";
+				const outputCode = isGameJson ? serializeGameJsonWithRequiredRenderer(code) : code;
 				const dir = path.dirname(resolvedFullPath);
 				
 				if (!fs.existsSync(dir)) {
 					fs.mkdirSync(dir, { recursive: true });
 				}
 				
-				fs.writeFileSync(resolvedFullPath, code);
+				fs.writeFileSync(resolvedFullPath, outputCode);
 				return {
 					content: [{ type: "text", text: `Successfully wrote file to: ${relativePath}` }]
 				};
@@ -442,12 +475,14 @@ async function createMcpServer() {
 					await execAsync(installCommand);
 				}
 
-				if (!fs.existsSync(path.resolve(targetPath, "game.json"))) {
+				const gameJsonPath = path.resolve(targetPath, "game.json");
+				if (!fs.existsSync(gameJsonPath)) {
 					return {
 						content: [{ type: "text", text: "Error during initialization: game.json was not created in the project root." }],
 						isError: true,
 					};
 				}
+				ensureGameJsonRenderer(gameJsonPath);
 
 				return {
 					content: [{ 
@@ -521,6 +556,7 @@ async function createMcpServer() {
 						isError: true,
 					};
 				}
+				ensureGameJsonRenderer(path.resolve(targetPath, "game.json"));
 
 				return {
 					content: [{
@@ -930,8 +966,9 @@ async function createMcpServer() {
 			durationMs: z.number().int().min(1000).max(120000).optional().describe("How long to run the game in milliseconds (default: 10000)."),
 			port: z.number().int().min(1).max(65535).optional().describe("Serve port (default: 3300)."),
 			entryPath: z.string().optional().describe("Path to open in browser (default: '/')."),
+			screenshotPath: z.string().optional().describe("Optional screenshot path inside the project (png, jpg, or jpeg)."),
 		},
-		async ({ directoryName, durationMs, port, entryPath }) => {
+		async ({ directoryName, durationMs, port, entryPath, screenshotPath }) => {
 			if (!path.isAbsolute(directoryName) && directoryName.includes("..")) {
 				return { content: [{ type: "text", text: "Error: Invalid directory name. Avoid '..' in relative paths." }], isError: true };
 			}
@@ -952,6 +989,19 @@ async function createMcpServer() {
 			const servePort = typeof port === "number" ? port : 25252; // Math.round(10000 * Math.random()) + 20000
 			const openPath = entryPath && entryPath.trim() ? entryPath.trim() : "/";
 			const serveUrl = `http://127.0.0.1:${servePort}${openPath.startsWith("/") ? openPath : `/${openPath}`}`;
+			let resolvedScreenshotPath = null;
+			if (screenshotPath && screenshotPath.trim()) {
+				resolvedScreenshotPath = path.isAbsolute(screenshotPath)
+					? path.normalize(screenshotPath)
+					: path.resolve(targetPath, screenshotPath.trim());
+				const screenshotRelative = path.relative(targetPath, resolvedScreenshotPath);
+				if (!screenshotRelative || screenshotRelative.startsWith("..") || path.isAbsolute(screenshotRelative)) {
+					return { content: [{ type: "text", text: "Error: screenshotPath must be a file inside the project directory." }], isError: true };
+				}
+				if (![".png", ".jpg", ".jpeg"].includes(path.extname(resolvedScreenshotPath).toLowerCase())) {
+					return { content: [{ type: "text", text: "Error: screenshotPath must use png, jpg, or jpeg." }], isError: true };
+				}
+			}
 
 			const command = getNpxCommand();
 			const args = ["akashic", "serve", "--port", String(servePort), "-B"];
@@ -1224,6 +1274,10 @@ async function createMcpServer() {
 				}
 
 				await new Promise((resolve) => setTimeout(resolve, runDurationMs));
+				if (resolvedScreenshotPath) {
+					fs.mkdirSync(path.dirname(resolvedScreenshotPath), { recursive: true });
+					await page.screenshot({ path: resolvedScreenshotPath, fullPage: false });
+				}
 			} catch (error) {
 				const message = error && error.message ? error.message : "Unknown error";
 				return {
@@ -1261,6 +1315,9 @@ async function createMcpServer() {
 				status: hasErrors ? "error_detected" : "ok",
 				url: serveUrl,
 				durationMs: runDurationMs,
+				screenshotPath: resolvedScreenshotPath
+					? path.relative(targetPath, resolvedScreenshotPath).replace(/\\/g, "/")
+					: null,
 				logSummary: {
 					consoleCount: consoleLogs.length,
 					errorCount: mappedErrors.length,
@@ -1579,6 +1636,11 @@ async function createMcpServer() {
 			if (typeof gameJson.main !== "string" || !gameJson.main.startsWith("./")) {
 				warnings.push("main should be a relative path starting with './'.");
 			}
+			if (!hasRequiredRendererConfig(gameJson)) {
+				errors.push('renderer must be exactly ["webgl", "canvas"] (WebGL first, Canvas fallback).');
+			} else {
+				infos.push(`renderer: ${gameJson.renderer.join(", ")}`);
+			}
 
 			const environment = gameJson.environment && typeof gameJson.environment === "object" ? gameJson.environment : null;
 			const nicolive = environment && environment.nicolive && typeof environment.nicolive === "object" ? environment.nicolive : null;
@@ -1684,6 +1746,8 @@ async function createMcpServer() {
 		}
 	);
 
+	registerExtendedTools(server);
+
 	// ---------------------------------------------------------------
 	// Prompt: ニコ生ゲーム設計者 (design_niconama_game)
 	// ---------------------------------------------------------------
@@ -1719,7 +1783,7 @@ ${genreInfo}
 3. **コアの面白さ**：最も気持ちよい／報われる瞬間は何か
 4. **ルール／スコア**：勝利・終了条件、採点ルール、制限時間の有無
 5. **ランキング要件**：どのスコアを、いつ送信（登録）するか
-6. **入力方法**：クリック／タップ等、想定する操作方法
+6. **入力方法と操作性**：クリック／タップ等の想定操作、反応性、タップ領域、入力フィードバック、プレイヤーが気持ちよく操作できるための方針
 7. **プレイ時間**：1プレイの想定時間と、リプレイ性
 
 ## 基本設計
@@ -1728,14 +1792,19 @@ ${genreInfo}
 3. **フィードバック方針**：SE／演出（視覚効果）の方向性、強調ポイント
 4. **素材要件**：画像／音声の種類と、おおよその必要量
 5. **難易度設計**：導入（チュートリアル）、上達余地、バランス方針
-6. **非機能要件**：想定解像度、性能目標（処理落ちしない等）
+6. **非機能要件**：想定解像度、中スペック程度のスマホで安定動作する性能目標、エンティティ数や毎フレーム処理の上限方針
 7. **リスクと将来案**：既知の懸念点と、拡張アイデア
+8. **動作確認方針**：操作性や性能の確認観点と、必要に応じてゲームを起動して確認する条件
 
 ## 前提
 * search_akashic_docs を使用して、Akashic Engine の仕様とニコ生ゲーム側の要件を確認する
 * ニコ生ゲーム向けの **Akashic Engine v3** を対象とする
 * **テンプレートベースのプロジェクト制約**の範囲内で設計する
 * ニコ生ゲームはPC環境だけでなくスマホ環境も想定しているため、入力方法としてキーボードの利用は禁止
+* game.json の renderer は必ず ["webgl", "canvas"] とし、WebGLを優先しつつCanvasへフォールバックできるようにする
+* 主にAndroid端末での極端な処理負荷を避け、中スペック程度のスマホで問題なくプレイできる設計にする
+* 操作の反応性、分かりやすいフィードバック、無理のないタップ領域を考慮し、プレイヤーが気持ちよく操作できる体験を優先する
+* UIは design_game_ui で世界観とゲーム性に結びついた複数案を比較し、汎用的なAI風デザインへ収束させない
 `
 						}
 					}
@@ -1779,6 +1848,7 @@ ${apiSummaryIndexForPrompt}
    * init_project が失敗した場合は、代わりに init_minimal_template を実行する。
 4. **仕様／ルール／演出の定義**：ゲームの仕様・ルール・見せ方（演出）を要約する。未指定なら提案する。
    * **二段階生成**：Phase 1 では最小限の動くゲーム（MVP）のみ実装し、演出や追加機能は Phase 2 で明示的に依頼された場合のみ追加する。
+   * 新規ゲームまたはUIの大幅変更では design_game_ui を使い、世界観とゲーム性に結びついた複数の方向性から1案を選択してから実装する。
    * 既存プロジェクトで生成履歴がない場合は、read_project_files を使ってソースコードや README から仕様を推測する。
    * 新規プロジェクトの場合、ディレクトリ構成は以下の通りとなる：
      * script：ゲームロジック（JavaScript / CommonJS）
@@ -1787,11 +1857,14 @@ ${apiSummaryIndexForPrompt}
      * text：テキスト
      * game.json
    * 素材の入手元が指定されている場合は、import_local_assets を使ってプロジェクト内に配置する。
+     * 特定のWebページから素材候補を探す場合は search_web_assets を使う。検索結果のライセンスは未確認として扱い、利用条件とクレジットを確認してから取り込む。
      * 新規プロジェクトの場合、画像は image ディレクトリ、音声は audio ディレクトリに配置する。
      * 既存プロジェクトの場合、game.json やディレクトリ構造を見て配置場所を推測すること
        * 画像や音声の配置場所がないときは、image ディレクトリや audioディレクトリを新規作成してそこに配置する
      * 音声追加時は、ファイル形式をニコ生ゲーム対応の形式に変換するため、directoryName に音声の配置ディレクトリのパスを指定して run_complete_audio を実行する。
    * Akashic の拡張ライブラリが指定されている場合は、akashic_install_extension を使って導入する。
+   * ビットマップフォントが必要な場合は、フォントのビットマップ化・ゲーム組み込みが許可されていることを確認してから generate_bitmap_font を使う。
+   * 操作方法はタップ／スワイプ等の入力に対してすぐ反応し、成功・失敗が視覚や音で分かるようにする。タップ領域や操作猶予を十分に取り、プレイヤーが気持ちよく操作できる実装を優先する。
 5. **実装**：コードを書く際は create_game_file を使用する。
    * create_game_file の directoryName は必ず targetDir と同じ値を指定する。
    * create_game_file の filePath は project ルートからの相対パスだけを使う。
@@ -1808,19 +1881,23 @@ ${apiSummaryIndexForPrompt}
    * ランキングゲームの場合は、[ランキングゲーム | Akashic Engine](https://akashic-games.github.io/shin-ichiba/ranking/）の要件に従う。
    * 変更した JavaScript ファイルに関しては check_js_syntax で構文エラーがないか確認すること。エラーが見つかった場合は修正すること。
    * API や要件の確認が必要なら適宜 search_akashic_docs を使う。
-   * 明示的に必要と言われない限り game.json を変更しない。
-6. **game.json の更新**：アセット(画像・音声・スクリプト・テキスト)の新規追加・削除時のみ(画像や音声の場合は変更時も含む)、 akashic_scan_asset を使う。
+   * 下記のrenderer必須設定と許可された更新を除き、明示的に必要と言われない限り game.json を変更しない。
+6. **game.json の更新**：game.json の renderer は必ず ["webgl", "canvas"] にする。アセット(画像・音声・スクリプト・テキスト)の新規追加・削除時のみ(画像や音声の場合は変更時も含む)、 akashic_scan_asset を使う。
 7. **ゲームプロジェクトの静的検証**：validate_niconama_spec を用いて、ゲームプロジェクトがニコ生ゲームの要件を満たしているか検証する。問題がある場合は該当箇所を修正する。
 8. **デバッグ**：akashic_serve を用いてゲームの動作検証をする。問題がある場合は該当箇所を修正する。
    * このデバッグ処理は時間がかかるため、以下に該当する時のみ行うこと
      * プロジェクトの新規作成時
      * プロジェクトの大規模変更時
      * ゲームが動かないといった重大なバグの修正時
+     * 操作感や中スペック程度のスマホを想定した処理負荷に懸念があり、実際の起動確認が必要な時
+   * UIを実装・大幅変更した場合は screenshotPath を指定して akashic_serve を実行し、その画像を review_game_ui で世界観固有性、視認性、操作性、描画負荷の観点から確認する。
 
 ## 実装上の注意
 * 必要なコメントを付けること。
 * JavaScript は **CommonJS** と **ES2015+** 構文を使用する。
 * Akashic Engine v3 の API を使用する。
+* 主にAndroid端末での極端な処理負荷を避け、中スペック程度のスマホで安定動作する負荷を目標とする。毎フレームの不要なオブジェクト生成、過剰なエンティティ・パーティクル、全件走査や重い描画処理を避ける。
+* 操作入力への反応を遅らせず、入力直後の視覚・音・動きのフィードバックを用意して、プレイヤーが気持ちよく操作できるようにする。
 * エントリポイント(game.json の main で指定しているファイル)では、最初に実行する関数を module.exports に代入する。
 * Akashic API は import を使わず、g. プレフィックスで利用する。
 * g.Scene#loaded と g.Scene#update は v3 では非推奨。g.Scene#onLoad と g.Scene#onUpdate を使う。
@@ -1849,6 +1926,7 @@ ${apiSummaryIndexForPrompt}
   * 次の形式は使用しない：module.exports = function main(...) { ... }
 * game.json は基本的にテンプレートまたは既存プロジェクトのまま維持する。
   * 手動編集を許可するのは以下の場合のみ：
+    * renderer を ["webgl", "canvas"] に設定する（必須）
     * 画面サイズ(width, height)を変更する
     * ゲームのFPS数(fps)を変更する
     * アセットをグローバル化する（"global": true を追加）

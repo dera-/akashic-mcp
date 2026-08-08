@@ -54,6 +54,17 @@ POST http://localhost:8080/proxy/call
 - read_project_files: プロジェクト内テキストファイルを一括取得
 - write_project_readme: ゲームの README.md を作成
 - validate_niconama_spec: game.json/asset/モード整合性の仕様チェック
+- search_web_assets: 指定した公開Webページから画像・音声候補を検索（ライセンス確認は別途必須）
+- generate_bitmap_font: ライセンス確認済みTTFからBitmapFont用PNG・グリフJSONを生成
+- design_game_ui: 世界観とゲーム性から差別化された複数のUI設計方針を生成
+- review_game_ui: プロジェクト内スクリーンショットを視覚レビュー用の評価基準とともに返却
+
+### アセット・UIツールの利用上の注意
+
+- `search_web_assets`は候補を列挙するだけで、素材をダウンロードしません。検索結果はすべてライセンス未確認として扱い、利用条件とクレジットを確認してから`import_local_assets`へ渡してください。
+- `generate_bitmap_font`は`fontLicense`、`fontSource`、`licenseConfirmed: true`が必須です。PNGは`image/`、グリフJSONは`text/`へ生成されます。`runAssetScan`を省略した場合は、生成後に`akashic_scan_asset`を実行してください。
+- `design_game_ui`は、ありがちなAIデザインを避けるため方向性の異なる複数案と選定基準を返します。1案を選んでから実装してください。
+- `review_game_ui`へ渡す画像はプロジェクト内に置いてください。`akashic_serve`の`screenshotPath`を指定すると、レビュー用画像をプロジェクト内へ保存できます。
 
 提供プロンプト:
 - design_niconama_game: ニコ生ゲームの要件定義・基本設計支援

@@ -12,6 +12,7 @@
   "author": "dera-",
   "license": "MIT",
   "dependencies": {
+    "@akashic/bmpfont-generator": "^5.0.0",
     "@modelcontextprotocol/sdk": "^1.22.0",
     "adm-zip": "^0.5.16",
     "axios": "^1.13.2",
