@@ -1403,13 +1403,14 @@ async function createMcpServer() {
 	// ---------------------------------------------------------------
 	server.tool(
 		"read_project_files",
-		"Read text files from a project directory (skips images/audio/binary).",
+		"Read text files from a project directory (skips images/audio/binary). Prefer filePaths for focused reads.",
 		{
 			directoryName: z.string().describe("Project directory path (relative or absolute)."),
-			maxBytes: z.number().int().min(1).optional().describe("Maximum bytes per file (default: 200000)."),
-			maxFiles: z.number().int().min(1).optional().describe("Maximum number of files to read (default: 500).")
+			filePaths: z.array(z.string()).optional().describe("Specific project-relative files to read. Defaults to key project files when omitted."),
+			maxBytes: z.number().int().min(1).optional().describe("Maximum bytes per file (default: 30000)."),
+			maxFiles: z.number().int().min(1).optional().describe("Maximum number of files to read when filePaths is omitted (default: 30).")
 		},
-		async ({ directoryName, maxBytes, maxFiles }) => {
+		async ({ directoryName, filePaths, maxBytes, maxFiles }) => {
 			if (!path.isAbsolute(directoryName) && directoryName.includes("..")) {
 				return { content: [{ type: "text", text: "Error: Invalid directory name. Avoid '..' in relative paths." }], isError: true };
 			}
@@ -1423,8 +1424,8 @@ async function createMcpServer() {
 			}
 
 			const options = {
-				maxBytes: typeof maxBytes === "number" ? maxBytes : 200000,
-				maxFiles: typeof maxFiles === "number" ? maxFiles : 500
+				maxBytes: typeof maxBytes === "number" ? maxBytes : 30000,
+				maxFiles: typeof maxFiles === "number" ? maxFiles : 30
 			};
 			const skipExt = new Set([
 				".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
@@ -1445,11 +1446,18 @@ async function createMcpServer() {
 			let readCount = 0;
 
 			const files = [];
+			const skipped = [];
+			const seenFiles = new Set();
 			const readFileSafe = (fullPath, relPath) => {
 				if (!fullPath.startsWith(targetPath)) return;
 				if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return;
+				if (seenFiles.has(relPath)) return;
+				seenFiles.add(relPath);
 				const ext = path.extname(relPath).toLowerCase();
-				if (skipExt.has(ext)) return;
+				if (skipExt.has(ext)) {
+					skipped.push({ path: relPath, reason: "binary_or_media" });
+					return;
+				}
 				const data = fs.readFileSync(fullPath);
 				if (data.length > options.maxBytes) {
 					files.push({
@@ -1461,6 +1469,42 @@ async function createMcpServer() {
 				}
 				files.push({ path: relPath, content: data.toString("utf-8") });
 			};
+
+			if (Array.isArray(filePaths) && filePaths.length > 0) {
+				for (const rawRelPath of filePaths) {
+					const relPath = String(rawRelPath || "").trim();
+					if (!relPath) continue;
+					const fullPath = path.resolve(targetPath, relPath);
+					if (!fullPath.startsWith(targetPath)) {
+						return { content: [{ type: "text", text: `Error: filePath must be inside the project directory: ${relPath}` }], isError: true };
+					}
+					if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+						files.push({ path: relPath.replace(/\\/g, "/"), missing: true });
+						continue;
+					}
+					readFileSafe(fullPath, relPath.replace(/\\/g, "/"));
+				}
+				return {
+					content: [{ type: "text", text: JSON.stringify({ files, skipped }, null, 2) }]
+				};
+			}
+
+			const preferredPaths = [
+				"game.json",
+				"README.md",
+				"script/main.js",
+				"src/main.js",
+				"src/main.ts",
+				"package.json"
+			];
+			for (const relPath of preferredPaths) {
+				if (readCount >= options.maxFiles) break;
+				const fullPath = path.resolve(targetPath, relPath);
+				if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+					readFileSafe(fullPath, relPath);
+					readCount += 1;
+				}
+			}
 
 			const walk = (dir, baseRel) => {
 				if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
@@ -1485,7 +1529,7 @@ async function createMcpServer() {
 			walk(targetPath, ".");
 
 			return {
-				content: [{ type: "text", text: JSON.stringify({ files }, null, 2) }]
+				content: [{ type: "text", text: JSON.stringify({ files, skipped }, null, 2) }]
 			};
 		}
 	);
@@ -1839,7 +1883,7 @@ ${apiSummaryIndexForPrompt}
 ## 開発ガイドライン
 1. **まず調査**：実装に必要な最新の API 仕様（例：音声再生、当たり判定、乱数など）と、ニコ生ゲーム側の要件を確認するために、search_akashic_docs を使用すること。
 2. **出力ディレクトリ固定**：生成物は必ずこの固定パスに出力すること：${targetDir}
-3. **プロジェクト作成・確認**：プロジェクトが存在しない場合は init_project を使ってテンプレートを生成する。プロジェクトが存在する場合は read_project_files を使ってゲーム内容を確認する。
+3. **プロジェクト作成・確認**：プロジェクトが存在しない場合は init_project を使ってテンプレートを生成する。プロジェクトが存在する場合は read_project_files を使ってゲーム内容を確認する。既存プロジェクトではまず filePaths に game.json と主要スクリプト（例: script/main.js）を指定して読み、必要なファイルだけ追加で読むこと。
    * 明示指定がない限り、ゲーム形式に応じて templateType を選ぶ：
      * ランキング：javascript-shin-ichiba-ranking
      * マルチプレイ：javascript-multi
@@ -1849,7 +1893,7 @@ ${apiSummaryIndexForPrompt}
 4. **仕様／ルール／演出の定義**：ゲームの仕様・ルール・見せ方（演出）を要約する。未指定なら提案する。
    * **二段階生成**：Phase 1 では最小限の動くゲーム（MVP）のみ実装し、演出や追加機能は Phase 2 で明示的に依頼された場合のみ追加する。
    * 新規ゲームまたはUIの大幅変更では design_game_ui を使い、世界観とゲーム性に結びついた複数の方向性から1案を選択してから実装する。
-   * 既存プロジェクトで生成履歴がない場合は、read_project_files を使ってソースコードや README から仕様を推測する。
+   * 既存プロジェクトで生成履歴がない場合は、read_project_files の filePaths で README や主要ソースを絞って読み、必要な場合のみ追加ファイルを読む。
    * 新規プロジェクトの場合、ディレクトリ構成は以下の通りとなる：
      * script：ゲームロジック（JavaScript / CommonJS）
      * image：画像
