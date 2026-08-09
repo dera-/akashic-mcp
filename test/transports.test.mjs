@@ -163,6 +163,10 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(implementationText, /akashic_serve/);
 			assert.match(implementationText, /g\.game\.vars\.gameState\.score を初期値 0/);
 			assert.match(implementationText, /スコアが更新されるたびに g\.game\.vars\.gameState\.score/);
+			assert.match(implementationText, /実表示で原則14〜16 CSS px相当以上/);
+			assert.match(implementationText, /g\.BitmapFont.*原則1:1/);
+			assert.match(implementationText, /端数倍率の拡大縮小を避ける/);
+			assert.match(implementationText, /スマホ表示相当で文字の輪郭/);
 
 			const templateGameJson = JSON.parse(
 				await fs.readFile(path.join(projectRoot, "template", "game.json"), "utf-8"),
