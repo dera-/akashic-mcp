@@ -144,6 +144,7 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.equal(uiDesign.conceptDirections.length, 3);
 			assert.equal(new Set(uiDesign.conceptDirections.map(concept => concept.id)).size, 3);
 			assert.match(uiDesign.selectionRule, /世界観固有性/);
+			assert.ok(uiDesign.nonNegotiables.some(rule => /テキストは原則24px以上/.test(rule)));
 			const designPrompt = await client.getPrompt({
 				name: "design_niconama_game",
 				arguments: {},
@@ -152,6 +153,8 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(designText, /renderer.*\["webgl", "canvas"\]/s);
 			assert.match(designText, /中スペック程度のスマホ/);
 			assert.match(designText, /気持ちよく操作/);
+			assert.match(designText, /テキストは原則24px以上/);
+			assert.match(designText, /375×211px/);
 
 			const implementationPrompt = await client.getPrompt({
 				name: "implement_niconama_game",
@@ -163,10 +166,11 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(implementationText, /akashic_serve/);
 			assert.match(implementationText, /g\.game\.vars\.gameState\.score を初期値 0/);
 			assert.match(implementationText, /スコアが更新されるたびに g\.game\.vars\.gameState\.score/);
-			assert.match(implementationText, /実表示で原則14〜16 CSS px相当以上/);
+			assert.match(implementationText, /テキストは.*原則24px以上/);
+			assert.match(implementationText, /375×211pxへ縮小された後/);
 			assert.match(implementationText, /g\.BitmapFont.*原則1:1/);
 			assert.match(implementationText, /端数倍率の拡大縮小を避ける/);
-			assert.match(implementationText, /スマホ表示相当で文字の輪郭/);
+			assert.match(implementationText, /375×211px表示で文字の輪郭/);
 
 			const templateGameJson = JSON.parse(
 				await fs.readFile(path.join(projectRoot, "template", "game.json"), "utf-8"),
