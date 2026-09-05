@@ -145,6 +145,7 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.equal(new Set(uiDesign.conceptDirections.map(concept => concept.id)).size, 3);
 			assert.match(uiDesign.selectionRule, /世界観固有性/);
 			assert.ok(uiDesign.nonNegotiables.some(rule => /テキストは原則24px以上/.test(rule)));
+			assert.ok(uiDesign.nonNegotiables.some(rule => /Akashic公式デザインガイドライン/.test(rule)));
 			const designPrompt = await client.getPrompt({
 				name: "design_niconama_game",
 				arguments: {},
@@ -155,6 +156,8 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(designText, /気持ちよく操作/);
 			assert.match(designText, /テキストは原則24px以上/);
 			assert.match(designText, /375×211px/);
+			assert.match(designText, /design-guidelines\.html/);
+			assert.match(designText, /スワイプ操作非推奨領域/);
 
 			const implementationPrompt = await client.getPrompt({
 				name: "implement_niconama_game",
@@ -171,6 +174,9 @@ test("supports Streamable HTTP alongside legacy SSE and proxy APIs", async t => 
 			assert.match(implementationText, /g\.BitmapFont.*原則1:1/);
 			assert.match(implementationText, /端数倍率の拡大縮小を避ける/);
 			assert.match(implementationText, /375×211px表示で文字の輪郭/);
+			assert.match(implementationText, /design-guidelines\.html/);
+			assert.match(implementationText, /Show Design Guidelines/);
+			assert.match(implementationText, /プレイヤーUIやOS UI/);
 
 			const templateGameJson = JSON.parse(
 				await fs.readFile(path.join(projectRoot, "template", "game.json"), "utf-8"),
